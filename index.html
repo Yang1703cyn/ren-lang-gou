@@ -271,6 +271,7 @@
 
   a.btn{display:inline-flex;align-items:center;font-size:14px;letter-spacing:1px;font-weight:700;padding:8px 14px;border:2px solid var(--ink);background:var(--soft);color:var(--ink);text-decoration:none;}
   a.btn:hover{background:var(--ink);color:#fff;}
+  button,a.btn,summary{touch-action:manipulation;}
   button.ghost:hover:not(:disabled),.tabs button:hover{background:var(--ink);color:#fff;}
   claude-share{--claude-color:var(--ink);--claude-background:var(--soft);--claude-radius:0px;--claude-height:40px;}
 
@@ -836,6 +837,7 @@ function linkSend(m){
 const atOf = raw => +((/^\{"at":(\d+)/.exec(raw || '') || [])[1] || 0);
 function linkHear(m){
   if(isScreenMode()){
+    if(m.ping) linkSend({ hello: atOf(LINK.raw) });
     if(m.snap && atOf(m.snap) > atOf(LINK.raw)){ LINK.raw = m.snap; pullScreen(); }
     return;
   }
@@ -1017,7 +1019,7 @@ function screenEvent(b, full, streaks){
 
 /* 连胜：同一人连续赢下参与的对决，平局和输都会中断。3 连胜起在大屏喝彩 */
 function streakMap(){
-  const run = {}, map = {};
+  const run = Object.create(null), map = {};
   [...state.broadcasts].reverse().forEach(b=>{
     if(b.kind !== 'duel') return;
     if(b.res === 'draw'){ run[b.a] = run[b.b] = 0; return; }
@@ -1057,6 +1059,7 @@ function syncToScreen(){
   const snap = {
     at: Math.max(Date.now(), atOf(LINK.raw) + 1),
     event: state.setup.event, roster: state.started ? null : cleanNames(state.setup.names).slice(0,40),
+    rosterN: state.started ? 0 : cleanNames(state.setup.names).length,
     awards: all ? awards() : null,
     gid: state.gid, started: state.started, round: state.round, rounds: state.rounds,
     timer: state.timer.dur ? state.timer : null,
@@ -1126,7 +1129,9 @@ function renderClock(){
   document.querySelectorAll('#clockBar .timed').forEach(el=>el.classList.toggle('hidden', !t.dur));
 }
 
+let pinged = 0;
 function gmTick(){
+  if(!isScreenMode() && Date.now() - LINK.seen > 3500 && Date.now() - pinged > 3000){ pinged = Date.now(); linkSend({ ping:1 }); }   // 大屏被别的窗口挡住时自己报到会变慢，主动问一声
   hearCue(); gmSound();
   $('linkState').textContent = Date.now() - LINK.seen < 7000 ? '，大屏已连接' : '';
   const t = state.timer;
@@ -1138,7 +1143,7 @@ function gmTick(){
   }
   const late = Date.now() - t.endAt;
   t.running = false; t.remain = 0;
-  if(late < 5000) play('timeup');        // 关掉页面很久后再打开就不响了
+  if(late < 5000 && state.reveal === null) play('timeup');        // 关掉页面很久后再打开就不响了
   clockChanged();
 }
 
@@ -1173,9 +1178,9 @@ function startGame(){
   const dur = Math.round(Math.max(0, parseFloat($('cfgMinutes').value)||0) * 60) * 1000;
 
   readSetup();
-  const { setup, vol } = state, ids = dealIdentities(names.length);
+  const { setup, vol, identityHidden } = state, ids = dealIdentities(names.length);
   state = blankState();
-  state.vol = vol;
+  state.vol = vol; state.identityHidden = identityHidden;      // 开局前已经选了隐藏身份，开局后继续藏着
   state.setup = setup;
   state.gid = uid() + Date.now().toString(36);
   state.show = { result: setup.result, tickets: setup.tickets, uses: setup.uses };
@@ -1353,7 +1358,8 @@ function whisper(step){
   ][step];
   box.querySelector('button').focus();
 }
-$('whisper').addEventListener('click', e=>{ const s = e.target.dataset.step; if(s) whisper(+s); });
+$('whisper').addEventListener('click', e=>{ if(e.detail > 1) return;      // 连点不算，免得一下翻回后台
+  const s = e.target.dataset.step; if(s) whisper(+s); });
 
 function ticketBox(p, kind){
   const k = KINDS[kind];
@@ -1530,8 +1536,8 @@ function renderLogs(){
 }
 
 function renderSettle(){
-  const rows = finalRows(), n = rows.length, k = state.reveal;
-  $('settleTable').innerHTML = `
+  const rows = finalRows(), n = rows.length, k = state.reveal, mask = state.identityHidden && !(k !== null && k >= n);
+  $('settleTable').innerHTML = mask ? '<tbody><tr><td class="name">身份已隐藏，总分和猜测得分也先不显示。点顶部「显示身份」查看。</td></tr></tbody>' : `
     <thead><tr>
       <th>排名</th><th>玩家</th><th class="opt">剩余挑战券</th>
       <th>挑战得分</th><th class="opt">猜对次数</th><th>猜测得分</th><th>总分</th><th>当前身份</th>
@@ -1560,14 +1566,14 @@ function renderSettle(){
   $('revealHint').textContent = k === null
     ? '大屏会从最后一名开始，逐位亮出名次、身份和得分。'
     : k >= n ? '已全部揭晓，大屏右侧是带身份的全场复盘。'
-    : '表格里高亮的是下一位。中途继续判定，大屏会自动退回实况。';
+    : (mask ? '' : '表格里高亮的是下一位。') + '中途继续判定，大屏会自动退回实况。';
 }
 
 /* ================= 事件绑定（点选委托） ================= */
 function bindPick(containerId, key, onChange){
   $(containerId).addEventListener('click', e=>{
     const btn = e.target.closest('.pick-btn');
-    if(!btn || btn.disabled) return;
+    if(!btn || btn.disabled || e.detail > 1) return;       // 双击只算一次，不会选上又取消
     const id = btn.dataset.id;
     state.pick[key] = (state.pick[key]===id) ? null : id;  // 再点一次取消
     if(onChange) onChange();
@@ -1629,7 +1635,7 @@ $('btnGuess').onclick = ()=>{
 document.addEventListener('keydown', e=>{
   if(isScreenMode() || !state.started || !$('whisper').classList.contains('hidden') || document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   const tag = e.target.tagName;
-  if(/INPUT|TEXTAREA|SELECT/.test(tag)) return;
+  if(/INPUT|TEXTAREA|SELECT/.test(tag) && e.target.type !== 'range') return;      // 音量条上没有要打的字，快捷键照常
   const tab = !$('paneChallenge').classList.contains('hidden') ? 'ch' : !$('paneDiv').classList.contains('hidden') ? 'div' : 'gu';
   const tap = (box, id)=>{ const b = [...$(box).querySelectorAll('.pick-btn')].find(x=>x.dataset.id===id); if(b) b.click(); };
   if(/^[0-9]$/.test(e.key)){
@@ -1643,7 +1649,7 @@ document.addEventListener('keydown', e=>{
     if(tab==='ch' && k.chA && k.chB) $('btnChallenge').click();
     if(tab==='div' && k.divA && k.divB) $('btnDiv').click();
     if(tab==='gu' && k.guA && k.guIdentity) $('btnGuess').click();
-  } else if(e.key === ' '){ e.preventDefault(); if(state.timer.dur) toggleTimer(); }
+  } else if(e.key === ' '){ e.preventDefault(); if(state.timer.dur && state.reveal === null) toggleTimer(); }
   else if(e.key === 'z' || e.key === 'Z') undoLast();
 });
 
@@ -1691,12 +1697,22 @@ $('btnTestSound').onclick = async ()=>{             // 第一次点时素材可�
 };
 $('btnPoster').onclick = savePoster;
 
+/* 双击当一次：避免多进一轮、多揭一位，或者弹出「请先点选」 */
+['btnStart','btnChallenge','btnDiv','btnGuess','btnNextRound','btnTimer','btnReveal','btnToggleIdentity','btnSettle'].forEach(id=>{
+  const f = $(id).onclick; $(id).onclick = e=>{ if(e.detail > 1) return; f(e); };
+});
+/* 用鼠标点过的按钮不留焦点，接着按回车、空格才会是「判定」「计时」。结算面板除外，那里可以连按空格往下揭 */
+document.addEventListener('click', e=>{
+  const b = e.detail && !isScreenMode() && e.target.closest('button,summary');
+  if(b && b.closest('.wrap') && !b.closest('#settlePanel')) b.blur();
+});
+
 $('btnReset').onclick = ()=>{
   if(!state.started) return;
   say('确定放弃当前对局并回到开局设置？这一步不能撤销。', ()=>{
-    const { setup, vol } = state;
+    const { setup, vol, identityHidden } = state;
     state = blankState();
-    state.vol = vol;
+    state.vol = vol; state.identityHidden = identityHidden;
     state.setup = setup;          // 保留名单和券数，方便再来一局
     applyView();
   }, '重新开局');
@@ -2004,7 +2020,7 @@ function drawBoard(animate){
 function drawLobby(s){
   const names = (s && s.roster) || [];
   $('scRoster').innerHTML = names.length
-    ? `<b>到场 ${names.length} 人</b>` + names.map(n=>`<span>${esc(n)}</span>`).join('')
+    ? `<b>到场 ${s.rosterN || names.length} 人</b>` + names.map(n=>`<span>${esc(n)}</span>`).join('') + (s.rosterN > names.length ? '<span>……</span>' : '')
     : '<b>等待主持人开局</b>';
 }
 
@@ -2140,11 +2156,11 @@ window.addEventListener('storage', e=>{
   else if(e.key===CUE_KEY) hearCue();
   else if(e.key===GM_KEY){ load(); applyView(false); }   // 另一个 GM 标签页改了对局，跟着更新
 });
-let beat = 0;
+let beat = 0, helloAt = 0;
 setInterval(()=>{
   if(!isScreenMode()){ gmTick(); return; }
   if(++beat % 5 === 0) pullScreen();                // 兜底轮询
-  if(beat % 15 === 1) linkSend({ hello: atOf(LINK.raw) });
+  if(Date.now() - helloAt >= 3000){ helloAt = Date.now(); linkSend({ hello: atOf(LINK.raw) }); }
   drawClock();
 }, 200);
 
