@@ -592,7 +592,7 @@
         <button id="btnDiv" class="primary" type="button">出具占卜结果</button>
       </div>
       <details class="rule-note"><summary>规则</summary>
-        返回一句「TA 不是 X」（以对象<b>询问时的最新身份</b>为准，已排除变身影响）。占卜结果<b>不广播</b>，仅记入私密日志。
+        返回一句「TA 不是 X」（以对象<b>询问时的最新身份</b>为准，已排除变身影响）。对象的身份没变时，不管谁来占卜，都得到<b>同一句</b>；变身后重新抽。占卜结果<b>不广播</b>，仅记入私密日志。
       </details>
     </div>
 
@@ -1249,6 +1249,14 @@ function judgeChallenge(aId, bId){
 }
 
 /* ================= 判定：占卜 ================= */
+/* 占卜给的那一句「不是 X」。由本局编号、被占卜的人、TA 变过几次身份算出来：
+   身份没变，谁来问、问几次、撤销重来、刷新页面，都是同一句；变身后重新抽一次。 */
+function divHint(p){
+  let h = 2166136261;
+  for(const c of `${state.gid}|${p.id}|${p.path.length}`) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  h = Math.imul(h ^ (h >>> 15), 2246822507); h ^= h >>> 13;
+  return IDENTITIES.filter(x=>x!==p.identity)[(h >>> 16) & 1];
+}
 function judgeDiv(aId, bId){
   const a = playerOf(aId), b = playerOf(bId);
   if(!a || !b) return;
@@ -1256,8 +1264,7 @@ function judgeDiv(aId, bId){
   checkpoint();
   a.div -= 1;
   const real = b.identity;
-  const others = IDENTITIES.filter(x=>x!==real);
-  const hint = others[Math.floor(Math.random()*others.length)];
+  const hint = divHint(b);
   pushSecret(
     `🔮 ${esc(a.name)} 占卜 ${esc(b.name)}：真实身份为 <b>${idt(real)}</b>；` +
     `对占卜者提示「TA 不是 ${idt(hint)}」。（结果未广播）`
